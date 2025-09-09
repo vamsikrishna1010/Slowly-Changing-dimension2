@@ -1,0 +1,99 @@
+ALTER PROCEDURE sp_warehousing
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    -- Create staging table
+    IF NOT EXISTS (
+        SELECT * FROM INFORMATION_SCHEMA.TABLES 
+        WHERE TABLE_NAME = 'warehousing_stg' AND TABLE_SCHEMA = 'dbo'
+    )
+    BEGIN
+        CREATE TABLE warehousing_stg (
+            warehouse_id INT,
+            location_name VARCHAR(100),
+            region VARCHAR(50),
+            capacity INT,
+            manager_name VARCHAR(100)
+        );
+    END;
+
+    -- Create dimension table
+    IF NOT EXISTS (
+        SELECT * FROM INFORMATION_SCHEMA.TABLES 
+        WHERE TABLE_NAME = 'warehousing_dim' AND TABLE_SCHEMA = 'dbo'
+    )
+    BEGIN
+        CREATE TABLE warehousing_dim (
+            warehouse_id INT,
+            location_name VARCHAR(100),
+            region VARCHAR(50),
+            capacity INT,
+            manager_name VARCHAR(100),
+            start_date DATETIME,
+            end_date DATETIME,
+            is_active INT
+        );
+    END;
+
+    -- Create history table
+    IF NOT EXISTS (
+        SELECT * FROM INFORMATION_SCHEMA.TABLES 
+        WHERE TABLE_NAME = 'warehousing_his' AND TABLE_SCHEMA = 'dbo'
+    )
+    BEGIN
+        CREATE TABLE warehousing_his (
+            warehouse_id INT,
+            location_name VARCHAR(100),
+            region VARCHAR(50),
+            capacity INT,
+            manager_name VARCHAR(100),
+            start_date DATETIME,
+            end_date DATETIME,
+            is_active INT
+        );
+    END;
+
+    -- Initial load into dimension table
+    INSERT INTO warehousing_dim (
+        warehouse_id, location_name, region, capacity, manager_name, start_date, end_date, is_active
+    )
+    SELECT 
+        warehouse_id, location_name, region, capacity, manager_name, 
+        '1900-01-01', GETDATE(), 1
+    FROM warehousing_stg;
+
+    -- Identify changed records
+    SELECT src.warehouse_id, src.location_name, src.region, src.capacity, src.manager_name
+    INTO #changed_records
+    FROM warehousing_stg src
+    INNER JOIN warehousing_dim trg ON src.warehouse_id = trg.warehouse_id
+    WHERE ISNULL(src.location_name, '') <> ISNULL(trg.location_name, '')
+       OR ISNULL(src.region, '') <> ISNULL(trg.region, '')
+       OR ISNULL(src.capacity, '') <> ISNULL(trg.capacity, '')
+       OR ISNULL(src.manager_name, '') <> ISNULL(trg.manager_name, '');
+
+    -- Mark old records as inactive
+    UPDATE warehousing_dim
+    SET is_active = 0, end_date = GETDATE()
+    WHERE warehouse_id IN (SELECT warehouse_id FROM #changed_records)
+      AND is_active = 1;
+
+    -- Move inactive records to history
+    INSERT INTO warehousing_his
+    SELECT * FROM warehousing_dim
+    WHERE is_active = 0 AND warehouse_id IN (SELECT warehouse_id FROM #changed_records);
+
+    -- Insert new active records
+    INSERT INTO warehousing_dim (
+        warehouse_id, location_name, region, capacity, manager_name, start_date, end_date, is_active
+    )
+    SELECT 
+        src.warehouse_id, src.location_name, src.region, src.capacity, src.manager_name,
+        GETDATE(), NULL, 1
+    FROM warehousing_stg src
+    INNER JOIN #changed_records cr ON src.warehouse_id = cr.warehouse_id;
+END;
+
+-- Execute the procedure
+EXEC sp_warehousing;
