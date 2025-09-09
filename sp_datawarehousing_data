@@ -1,0 +1,8 @@
+-- Insert new data
+INSERT INTO warehousing_stg (warehouse_id, location_name, region, capacity, manager_name)
+VALUES (5, 'India', 'Southeast', 500, 'Cabsabc');
+
+-- Update existing data
+UPDATE warehousing_stg
+SET location_name = 'UK'
+WHERE warehouse_id = 1;
